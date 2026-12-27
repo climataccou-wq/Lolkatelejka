@@ -1,0 +1,36 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '25'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '9.2.1'}
+      - name: Unzip and build
+        shell: bash
+        run: |
+          shopt -s nullglob
+          mkdir -p out
+          n=0; fail=0
+          for z in *.zip; do
+            n=$((n+1)); dir="work/$n"
+            mkdir -p "$dir"
+            unzip -q -o "$z" -d "$dir"
+            root=$(find "$dir" \( -name 'settings.gradle*' -o -name 'build.gradle*' \) -printf '%d %h\n' | sort -n | head -1 | cut -d' ' -f2-)
+            if [ -z "$root" ]; then
+              echo "::error::$z: no build.gradle inside"; fail=1; continue
+            fi
+            if (cd "$root" && if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then bash gradlew build; else gradle build; fi); then
+              find "$root" -path '*/build/libs/*.jar' -exec cp {} out/ \;
+            else
+              echo "::error::$z: build failed"; fail=1
+            fi
+          done
+          if [ "$n" -eq 0 ]; then echo "::error::No zip in the repository"; fail=1; fi
+          exit $fail
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: mod-jar, path: out/*.jar, if-no-files-found: warn}
